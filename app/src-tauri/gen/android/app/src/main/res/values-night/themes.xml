@@ -1,7 +1,0 @@
-<resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
-    <style name="Theme.wf_installer" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- 系统深色时用深色页面底（默认跟随系统；键盘弹起不闪白） -->
-        <item name="android:windowBackground">#0E1014</item>
-    </style>
-</resources>
