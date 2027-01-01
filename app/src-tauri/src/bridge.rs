@@ -2566,6 +2566,31 @@ pub(crate) fn rpk_package_name(data: &[u8]) -> Option<String> {
     }
 }
 
+/// 小米快应用安装所需的包名 + 清单 versionCode。
+/// 部分新固件会核对 PrepareInstallApp 里的 versionCode 与包内 manifest.json 是否一致，
+/// 不一致时收完整个包后返回 InstallFailed；缺失或非法时按官方/社区实现回退到 1。
+pub(crate) fn rpk_quickapp_install_info(data: &[u8]) -> Option<(String, u32)> {
+    let manifest = read_rpk_manifest(std::io::Cursor::new(data)).ok()?;
+    let package = manifest
+        .get("package")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|package| pluginsystem::device_transfer::valid_quickapp_package_name(package))?;
+    let version = manifest
+        .get("versionCode")
+        .or_else(|| manifest.get("version_code"))
+        .and_then(|value| match value {
+            serde_json::Value::Number(number) => number
+                .as_u64()
+                .and_then(|number| u32::try_from(number).ok()),
+            serde_json::Value::String(text) => text.trim().parse::<u32>().ok(),
+            _ => None,
+        })
+        .filter(|version| *version > 0)
+        .unwrap_or(1);
+    Some((package.to_owned(), version))
+}
+
 /// 已购包在进入通用安装入口前先确认类型，避免同为 .rpk 的表盘进入替换流程。
 pub(crate) fn paid_quick_app_package(
     data: &[u8],
@@ -3213,17 +3238,20 @@ async fn install_file_bytes_inner(
     }
     log::info!("[install] detected type={file_type:?}");
     let data_type = MassDataType::try_from(file_type as u8).map_err(|e| e.to_string())?;
-    // 快应用必须带包名（从 manifest.json 的 package 读）；读不到就是这个包不完整
-    let package_name = if matches!(data_type, MassDataType::ThirdPartyApp) {
-        Some(
-            rpk_package_name(&file_data)
-                .ok_or_else(|| "快应用文件不完整（缺少包信息），请重新下载".to_string())?,
-        )
+    // 快应用必须带包名（从 manifest.json 的 package 读）；读不到就是这个包不完整。
+    // 同时读出清单 versionCode，安装请求带上它，避免新固件因版本不一致回 InstallFailed。
+    let (package_name, quickapp_version_code) = if matches!(data_type, MassDataType::ThirdPartyApp) {
+        let (package, version) = rpk_quickapp_install_info(&file_data)
+            .ok_or_else(|| "快应用文件不完整（缺少包信息），请重新下载".to_string())?;
+        (Some(package), Some(version))
     } else {
-        None
+        (None, None)
     };
     if let Some(pkg) = package_name.as_deref() {
-        log::info!("[install] quickapp package={pkg}");
+        log::info!(
+            "[install] quickapp package={pkg} version_code={}",
+            quickapp_version_code.unwrap_or_default()
+        );
     }
     let original_id = if let Some(face) = &archived {
         Some(face.id.clone())
@@ -3312,6 +3340,7 @@ async fn install_file_bytes_inner(
             "mb": install_bytes / 1_048_576,
             "watchface_id": &watchface_id,
             "package_name": &package_name,
+            "package_version_code": quickapp_version_code,
             "free_before_bytes": free_before,
             "free_before_mb": free_before.map(|v| v / 1_048_576),
         }),
@@ -3443,6 +3472,7 @@ async fn install_file_bytes_inner(
         data_type,
         file_data,
         package_name.as_deref(),
+        quickapp_version_code,
         watchface_id.as_deref(),
         generation,
         control,
@@ -3501,6 +3531,7 @@ async fn install_file_bytes_inner(
                         data_type,
                         bytes.clone(),
                         package_name.as_deref(),
+                        quickapp_version_code,
                         watchface_id.as_deref(),
                         Some(generation),
                         control,
@@ -3561,6 +3592,7 @@ async fn install_file_bytes_inner(
                 data_type,
                 bytes,
                 package_name.as_deref(),
+                quickapp_version_code,
                 watchface_id.as_deref(),
                 generation,
                 control,
@@ -3870,6 +3902,7 @@ async fn send_xiaomi_install(
     data_type: MassDataType,
     file_data: Vec<u8>,
     package_name: Option<&str>,
+    package_version_code: Option<u32>,
     watchface_id: Option<&str>,
     generation: Option<u64>,
     control: Option<&crate::paid::PaidInstallControl>,
@@ -3899,10 +3932,11 @@ async fn send_xiaomi_install(
     let control = control.cloned();
     let request = with_device_system::<InstallSystem, _, _>(&addr_owned, move |sys| {
         submit_install_write(&target_addr, generation, control.as_ref(), || {
-            sys.send_install_request_with_progress(
+            sys.send_install_request_with_progress_and_version(
                 data_type,
                 file_data,
                 pkg_for_install.as_deref(),
+                package_version_code,
                 progress_cb,
                 wf_id_for_install.as_deref(),
             )
