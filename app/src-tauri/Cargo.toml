@@ -91,7 +91,7 @@ strip = true
 # ★ codegen-units=16（2026-11-15 实测 A/B，同为 gradle 热缓存）：
 #   出包 37s vs cgu=1 的 80s，快一倍；代价是包体 8.11MB → 8.66MB（+0.55MB）。
 #   （gradle/vite 缓存也是冷的那次，16 用了 116s。）
-lto = "fat"
+lto = "thin"
 codegen-units = 16
 # 掉 unwind 表；移动端进程崩溃本来也是整进程退出，没有可捕获的恢复路径
 panic = "abort"
