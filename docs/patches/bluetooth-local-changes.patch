@@ -12,7 +12,7 @@ index 602756d..763c809 100644
 +    /// 「未发现设备」——超时和「手环没进连接新手机模式」看起来一模一样，排障时完全分不清。
 +    Failed(String),
  }
-
+ 
 -impl_error!(
 -    ConnectError,
 -    DeviceNotFound => "device not found",
@@ -29,7 +29,7 @@ index 602756d..763c809 100644
 +}
 +
 +impl std::error::Error for ConnectError {}
-
+ 
  #[derive(Debug)]
  pub enum SendError {
      Disconnected,
@@ -37,7 +37,7 @@ index 602756d..763c809 100644
      TooLong,
 +    Native(String),
  }
-
+ 
 -impl_error!(
 -    SendError,
 -    Disconnected => "SendError: disconnected",
@@ -56,14 +56,14 @@ index 602756d..763c809 100644
 +}
 +
 +impl std::error::Error for SendError {}
-
+ 
  #[derive(Debug)]
  pub enum SubscribeError {
      Disconnected,
      BleCharaNotFound,
 +    Native(String),
  }
-
+ 
 -impl_error!(
 -    SubscribeError,
 -    Disconnected => "SubscribeError: disconnected",
@@ -80,13 +80,13 @@ index 602756d..763c809 100644
 +}
 +
 +impl std::error::Error for SubscribeError {}
-
+ 
  #[derive(Debug)]
  pub enum DisconnectError {
 @@ -148,6 +173,13 @@ pub struct BluetoothDevice {
      pub connect_type: Option<ConnectType>,
  }
-
+ 
 +/// Process-wide sequence shared by supervised and address-only native links.
 +pub fn next_session_id() -> u64 {
 +    use std::sync::atomic::{AtomicU64, Ordering};
@@ -98,11 +98,11 @@ index 602756d..763c809 100644
      fn start_scan(
          &self,
 diff --git a/src/stdimp.rs b/src/stdimp.rs
-index 1a30bbb..65e2e06 100644
+index 1a30bbb..21ecdda 100644
 --- a/src/stdimp.rs
 +++ b/src/stdimp.rs
 @@ -42,10 +42,315 @@ static BLE_ADAPTER: tokio::sync::OnceCell<Adapter> = tokio::sync::OnceCell::cons
-
+ 
  pub fn init(app: AppHandle<Wry>) -> tauri::Result<()> {
      app.plugin(btclassic_spp::init())?;
 +    #[cfg(target_os = "android")]
@@ -121,7 +121,7 @@ index 1a30bbb..65e2e06 100644
      let _ = APP_HANDLE.set(app);
      Ok(())
  }
-
+ 
 +/// Session commands are used by the app supervisor. The legacy plugin keeps
 +/// its scan API and the address-only transport used by existing callers.
 +#[cfg(target_os = "android")]
@@ -433,23 +433,289 @@ index 1a30bbb..65e2e06 100644
              addressed_on_connected: Mutex::new(HashMap::new()),
              #[cfg(not(target_os = "android"))]
              addressed_ble_sessions: Mutex::new(HashMap::new()),
-@@ -550,7 +853,13 @@ impl StdImp {
+@@ -189,11 +492,21 @@ impl StdImp {
+         APP_HANDLE.get()
+     }
+ 
++    /// iOS 首次访问 CoreBluetooth 会弹系统蓝牙权限框，等用户点完再继续连接。
++    #[cfg(target_os = "ios")]
++    pub async fn ensure_ble_ready() -> bool {
++        Self::ble_adapter().await.is_ok()
++    }
++
+     #[cfg(not(target_os = "android"))]
+     async fn ble_adapter() -> Result<&'static Adapter, ConnectError> {
+         BLE_ADAPTER.get_or_try_init(|| async {
+             let adapter = Adapter::default().await.ok_or(ConnectError::DeviceNotFound)?;
+-            tokio::time::timeout(Duration::from_secs(10), adapter.wait_available())
++            #[cfg(target_os = "ios")]
++            let wait_secs = 25;
++            #[cfg(not(target_os = "ios"))]
++            let wait_secs = 10;
++            tokio::time::timeout(Duration::from_secs(wait_secs), adapter.wait_available())
+                 .await
+                 .map_err(|_| ConnectError::DeviceNotFound)?
+                 .map_err(|_| ConnectError::DeviceNotFound)?;
+@@ -272,6 +585,140 @@ impl StdImp {
+         Self::parse_vivo_manufacturer_data(&manufacturer.data)
+     }
+ 
++    /// 从 MiBeacon 载荷里取出固定 MAC（小端 6 字节，按大端格式化）。
++    /// 帧控制位 4 表示携带 MAC；小米设备就是靠这个字段让 iOS 识别设备的。
++    #[cfg(not(target_os = "android"))]
++    fn mibeacon_payload_mac(payload: &[u8]) -> Option<String> {
++        if payload.len() < 11 {
++            return None;
++        }
++        let frame_control = u16::from_le_bytes([payload[0], payload[1]]);
++        if frame_control & 0x0010 == 0 {
++            return None;
++        }
++        let mac = &payload[5..11];
++        if mac.iter().all(|byte| *byte == 0) {
++            return None;
++        }
++        use std::fmt::Write as _;
++        let mut out = String::with_capacity(17);
++        for (index, byte) in mac.iter().rev().enumerate() {
++            if index > 0 {
++                out.push(':');
++            }
++            let _ = write!(&mut out, "{byte:02X}");
++        }
++        Some(out)
++    }
++
++    #[cfg(not(target_os = "android"))]
++    fn parse_xiaomi_mac(adv_data: &AdvertisementData) -> Option<String> {
++        if let Some(payload) = adv_data
++            .service_data
++            .iter()
++            .find(|(uuid, _)| Self::uuid_contains(uuid, "fe95"))
++            .map(|(_, data)| data)
++        {
++            if let Some(mac) = Self::mibeacon_payload_mac(payload) {
++                return Some(mac);
++            }
++        }
++        if let Some(manufacturer) = adv_data.manufacturer_data.as_ref() {
++            if matches!(manufacturer.company_id, 0x038F | 0x0095) {
++                if let Some(mac) = Self::mibeacon_payload_mac(&manufacturer.data) {
++                    return Some(mac);
++                }
++            }
++        }
++        None
++    }
++
++    #[cfg(not(target_os = "android"))]
++    fn is_xiaomi_ble_candidate(adv_data: &AdvertisementData, name: &str) -> bool {
++        if adv_data
++            .service_data
++            .keys()
++            .any(|uuid| Self::uuid_contains(uuid, "fe95"))
++            || adv_data
++                .services
++                .iter()
++                .any(|uuid| Self::uuid_contains(uuid, "fe95"))
++            || adv_data.manufacturer_data.as_ref().is_some_and(|manufacturer| {
++                matches!(manufacturer.company_id, 0x038F | 0x0095)
++            })
++        {
++            return true;
++        }
++        let lowered = name.trim().to_ascii_lowercase();
++        lowered.contains("xiaomi")
++            || lowered.contains("mi band")
++            || lowered.contains("mi smart band")
++            || lowered.contains("redmi")
++    }
++
++    #[cfg(target_os = "ios")]
++    fn ios_ble_map_path() -> Option<std::path::PathBuf> {
++        use tauri::Manager;
++        let app = Self::app()?;
++        let dir = app.path().app_data_dir().ok()?;
++        let _ = std::fs::create_dir_all(&dir);
++        Some(dir.join("ios_ble_devices.txt"))
++    }
++
++    #[cfg(target_os = "ios")]
++    fn ios_ble_map_key(addr: &str) -> String {
++        normalize_addr_for_dedup(addr).to_ascii_uppercase()
++    }
++
++    #[cfg(target_os = "ios")]
++    fn ios_load_device_map() -> HashMap<String, String> {
++        let Some(path) = Self::ios_ble_map_path() else {
++            return HashMap::new();
++        };
++        let Ok(text) = std::fs::read_to_string(path) else {
++            return HashMap::new();
++        };
++        text.lines()
++            .filter_map(|line| {
++                let (key, value) = line.split_once('=')?;
++                let key = key.trim().to_ascii_uppercase();
++                let value = value.trim().to_string();
++                (!key.is_empty() && !value.is_empty()).then_some((key, value))
++            })
++            .collect()
++    }
++
++    #[cfg(target_os = "ios")]
++    fn ios_load_device_id(addr: &str) -> Option<String> {
++        let key = Self::ios_ble_map_key(addr);
++        let map = Self::ios_load_device_map();
++        map.get(&key)
++            .or_else(|| map.get(&addr.trim().to_ascii_uppercase()))
++            .cloned()
++    }
++
++    #[cfg(target_os = "ios")]
++    fn ios_save_device_id(addr: &str, device_id: &str) {
++        let key = Self::ios_ble_map_key(addr);
++        if key.is_empty() || device_id.trim().is_empty() {
++            return;
++        }
++        let Some(path) = Self::ios_ble_map_path() else {
++            return;
++        };
++        let mut map = Self::ios_load_device_map();
++        if map.get(&key).is_some_and(|existing| existing == device_id) {
++            return;
++        }
++        map.insert(key, device_id.trim().to_string());
++        let text = map
++            .into_iter()
++            .map(|(key, value)| format!("{key}={value}"))
++            .collect::<Vec<_>>()
++            .join("\n");
++        let _ = std::fs::write(path, text);
++    }
++
+     fn is_vivo_watch_name(name: &str) -> bool {
+         let normalized = name.trim().to_ascii_lowercase();
+         (normalized.starts_with("vivo watch") || normalized.starts_with("iqoo watch"))
+@@ -520,11 +967,28 @@ impl StdImp {
+         #[cfg(target_os = "ios")]
+         if device_opt.is_none() {
+             use serde::Deserialize;
+-            let id = bluest::DeviceId::deserialize(
+-                serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&addr),
+-            );
+-            if let Ok(id) = id {
+-                device_opt = adapter.open_device(&id).await.ok();
++            // 优先用之前保存的 MAC -> CoreBluetooth UUID 映射；新设备再试 addr 本身是不是 UUID。
++            let mut candidates = Vec::new();
++            if let Some(mapped) = Self::ios_load_device_id(&addr) {
++                candidates.push(mapped);
++            }
++            if !candidates.iter().any(|id| id.eq_ignore_ascii_case(&addr)) {
++                candidates.push(addr.clone());
++            }
++            for candidate in candidates {
++                let id = bluest::DeviceId::deserialize(
++                    serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&candidate),
++                );
++                if let Ok(id) = id {
++                    if let Ok(device) = adapter.open_device(&id).await {
++                        self.ble_scanned_devices
++                            .lock()
++                            .unwrap()
++                            .insert(addr.clone(), device.clone());
++                        device_opt = Some(device);
++                        break;
++                    }
++                }
+             }
+         }
+ 
+@@ -547,40 +1011,115 @@ impl StdImp {
+                 .await
+                 .map_err(|_| ConnectError::DeviceNotFound)?;
+             let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
++            let mut fallback_device: Option<(String, BluestDevice)> = None;
++            let mut xiaomi_candidates = 0usize;
              while let Ok(Some(item)) = tokio::time::timeout_at(deadline, scan.next()).await {
                  let raw_id = item.device.id().to_string();
                  let vivo_mac = Self::parse_vivo_advertisement(&item.adv_data).map(|info| info.mac);
++                // iOS 的 CoreBluetooth 只给 CBPeripheral UUID，拿不到 MAC；
++                // 小米设备会在 MiBeacon 广播里带固定 MAC，用它把云账号设备 MAC 对到 UUID。
++                let xiaomi_mac = Self::parse_xiaomi_mac(&item.adv_data);
++                let device_name = item
++                    .adv_data
++                    .local_name
++                    .clone()
++                    .or_else(|| item.device.name().ok())
++                    .unwrap_or_default();
 +                // 本地补丁：Windows 后端的设备 id 是 WinRT 容器串
 +                // （BluetoothLE#BluetoothLE<mac>-<mac>），直接与 MAC 字符串比较永远不相等；
 +                // 两侧先过 normalize_addr_for_dedup 归一化再匹配。
 +                let normalized_id = normalize_addr_for_dedup(&raw_id);
 +                let normalized_target = normalize_addr_for_dedup(&addr);
++                let matched_xiaomi_mac = xiaomi_mac.as_ref().filter(|mac| {
++                    let normalized_mac = normalize_addr_for_dedup(mac);
++                    !normalized_mac.is_empty()
++                        && normalized_mac.eq_ignore_ascii_case(&normalized_target)
++                });
                  if raw_id.eq_ignore_ascii_case(&addr)
 +                    || normalized_id.eq_ignore_ascii_case(&normalized_target)
                      || vivo_mac.as_ref().is_some_and(|mac| mac.eq_ignore_ascii_case(&addr))
++                    || matched_xiaomi_mac.is_some()
                  {
                      let device = item.device.clone();
-@@ -567,20 +876,34 @@ impl StdImp {
+                     let mut cache = self.ble_scanned_devices.lock().unwrap();
+-                    cache.insert(raw_id, device.clone());
++                    cache.insert(raw_id.clone(), device.clone());
+                     cache.insert(addr.clone(), device.clone());
+                     if let Some(mac) = vivo_mac {
+                         cache.insert(mac, device.clone());
+                     }
++                    if let Some(mac) = &xiaomi_mac {
++                        cache.insert(mac.clone(), device.clone());
++                    }
++                    drop(cache);
++                    #[cfg(target_os = "ios")]
++                    {
++                        let map_addr = matched_xiaomi_mac.unwrap_or(&addr);
++                        Self::ios_save_device_id(map_addr, &raw_id);
++                    }
++                    log::info!(
++                        "BLE scan matched target {addr} -> {raw_id} (name={device_name}, xiaomi_mac={xiaomi_mac:?})"
++                    );
+                     device_opt = Some(device);
+                     break;
+                 }
++                #[cfg(target_os = "ios")]
++                if Self::is_xiaomi_ble_candidate(&item.adv_data, &device_name) {
++                    xiaomi_candidates += 1;
++                    if xiaomi_candidates == 1 && xiaomi_mac.is_none() {
++                        fallback_device = Some((raw_id, item.device.clone()));
++                    } else {
++                        fallback_device = None;
++                    }
++                }
++            }
++            drop(scan);
++            #[cfg(target_os = "ios")]
++            if device_opt.is_none() {
++                // 极少数固件不在广播里带 MAC：附近只有一个小米设备时直接认它。
++                if xiaomi_candidates == 1 {
++                    if let Some((raw_id, device)) = fallback_device {
++                        log::warn!(
++                            "BLE scan falling back to the only Xiaomi candidate {raw_id} for {addr}"
++                        );
++                        Self::ios_save_device_id(&addr, &raw_id);
++                        let mut cache = self.ble_scanned_devices.lock().unwrap();
++                        cache.insert(raw_id, device.clone());
++                        cache.insert(addr.clone(), device.clone());
++                        device_opt = Some(device);
++                    }
++                }
+             }
          }
-
+ 
          let device = device_opt.ok_or(ConnectError::DeviceNotFound)?;
 -        let setup = tokio::time::timeout(Duration::from_secs(20), async {
 +        // 本地补丁：20s 不够覆盖「手环端确认 + Windows 配对弹窗 + 服务发现」的交互耗时，
@@ -490,18 +756,64 @@ index 1a30bbb..65e2e06 100644
              Self::build_addressed_ble_session(device.clone(), services).await
          }).await;
          let session = match setup {
-@@ -637,6 +960,7 @@ impl StdImp {
+@@ -637,16 +1176,49 @@ impl StdImp {
              .map_err(|err| match err {
                  SubscribeError::BleCharaNotFound => SendError::BleCharaNotFound,
                  SubscribeError::Disconnected => SendError::Disconnected,
 +                SubscribeError::Native(error) => SendError::Native(error),
              })?;
          for item in data {
-             chara
-@@ -1346,37 +1670,31 @@ impl BluetoothInterface for StdImp {
+-            chara
+-                .write_without_response(&item)
+-                .await
+-                .map_err(|_| SendError::Disconnected)?;
++            Self::write_without_response_bounded(&chara, &item).await?;
+         }
+         Ok(())
+     }
+ 
++    /// CoreBluetooth 偶发丢掉「可以继续写」回调，bluest 的写入会一直等下去。
++    /// 苹果平台每次等 80ms 后重新进入写入（此时 bluest 还没真正调用 writeValue，取消安全），
++    /// 总时限 8s，超时按断链处理，让上层重连。
++    #[cfg(not(target_os = "android"))]
++    async fn write_without_response_bounded(
++        chara: &Characteristic,
++        data: &[u8],
++    ) -> Result<(), SendError> {
++        const TOTAL_BUDGET: Duration = Duration::from_secs(8);
++        #[cfg(any(target_os = "ios", target_os = "macos"))]
++        const POLL_SLICE: Duration = Duration::from_millis(80);
++        #[cfg(not(any(target_os = "ios", target_os = "macos")))]
++        const POLL_SLICE: Duration = TOTAL_BUDGET;
++
++        let deadline = tokio::time::Instant::now() + TOTAL_BUDGET;
++        loop {
++            let slice_end = (tokio::time::Instant::now() + POLL_SLICE).min(deadline);
++            match tokio::time::timeout_at(slice_end, chara.write_without_response(data)).await {
++                Ok(Ok(())) => return Ok(()),
++                Ok(Err(err)) => {
++                    log::warn!("BLE write failed: {err}");
++                    return Err(SendError::Disconnected);
++                }
++                Err(_) if tokio::time::Instant::now() < deadline => continue,
++                Err(_) => {
++                    log::warn!(
++                        "BLE write did not complete within {}s; treating the link as lost",
++                        TOTAL_BUDGET.as_secs()
++                    );
++                    return Err(SendError::Disconnected);
++                }
++            }
++        }
++    }
++
+     #[cfg(not(target_os = "android"))]
+     fn addressed_ble_max_send_len(
+         &self,
+@@ -1346,37 +1918,31 @@ impl BluetoothInterface for StdImp {
              fallback_channels
          };
-
+ 
 +        #[cfg(target_os = "android")]
 +        {
 +            android_session::connect_addressed(
@@ -550,8 +862,8 @@ index 1a30bbb..65e2e06 100644
 -            }
          }
      }
-
-@@ -1391,6 +1709,15 @@ impl BluetoothInterface for StdImp {
+ 
+@@ -1391,6 +1957,15 @@ impl BluetoothInterface for StdImp {
              .lock()
              .unwrap()
              .insert(key.clone(), connect_type);
@@ -567,7 +879,7 @@ index 1a30bbb..65e2e06 100644
          match connect_type {
              ConnectType::SPP => {
                  if let Some(app) = Self::app() {
-@@ -1407,19 +1734,15 @@ impl BluetoothInterface for StdImp {
+@@ -1407,19 +1982,15 @@ impl BluetoothInterface for StdImp {
                      .unwrap()
                      .insert(key, cb);
              }
@@ -583,7 +895,7 @@ index 1a30bbb..65e2e06 100644
 +
          }
      }
-
+ 
      fn max_send_len(&self, addr: &str, characteristic: Option<Uuid>) -> Option<usize> {
 +        #[cfg(target_os = "android")]
 +        if let Some(session) = android_session::for_addr(addr) {
@@ -592,7 +904,7 @@ index 1a30bbb..65e2e06 100644
          match self.addressed_connect_type(addr)? {
              ConnectType::SPP => Self::app()?
                  .btclassic_spp()
-@@ -1445,10 +1768,16 @@ impl BluetoothInterface for StdImp {
+@@ -1445,10 +2016,16 @@ impl BluetoothInterface for StdImp {
          data: Vec<u8>,
          characteristic: Option<Uuid>,
      ) -> Result<(), SendError> {
@@ -613,7 +925,7 @@ index 1a30bbb..65e2e06 100644
              ConnectType::SPP => Self::app()
                  .ok_or(SendError::Disconnected)?
                  .btclassic_spp()
-@@ -1461,11 +1790,17 @@ impl BluetoothInterface for StdImp {
+@@ -1461,11 +2038,17 @@ impl BluetoothInterface for StdImp {
                  characteristic,
              )),
              #[cfg(target_os = "android")]
@@ -635,8 +947,8 @@ index 1a30bbb..65e2e06 100644
 +            }
          }
      }
-
-@@ -1495,6 +1830,13 @@ impl BluetoothInterface for StdImp {
+ 
+@@ -1495,6 +2078,13 @@ impl BluetoothInterface for StdImp {
          characteristic: Option<Uuid>,
      ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), SendError>> + Send + '_>>
      {
@@ -650,7 +962,7 @@ index 1a30bbb..65e2e06 100644
          #[cfg(not(target_os = "android"))]
          if self.addressed_connect_type(addr) == Some(ConnectType::BLE) {
              return Box::pin(self.addressed_ble_send_many(addr.to_string(), data, characteristic));
-@@ -1514,6 +1856,10 @@ impl BluetoothInterface for StdImp {
+@@ -1514,6 +2104,10 @@ impl BluetoothInterface for StdImp {
          cb: Arc<dyn Fn(Result<Vec<u8>, String>) + Send + Sync>,
          characteristic: Option<Uuid>,
      ) -> Result<(), SubscribeError> {
@@ -661,7 +973,7 @@ index 1a30bbb..65e2e06 100644
          match self
              .addressed_connect_type(addr)
              .ok_or(SubscribeError::Disconnected)?
-@@ -1537,12 +1883,23 @@ impl BluetoothInterface for StdImp {
+@@ -1537,12 +2131,23 @@ impl BluetoothInterface for StdImp {
                      .map_err(|_| SubscribeError::Disconnected)?;
                  app.btclassic_spp()
                      .start_ble_subscription(addr)
@@ -670,7 +982,7 @@ index 1a30bbb..65e2e06 100644
              }
          }
      }
-
+ 
      fn disconnect(&self, addr: &str) -> Result<(), DisconnectError> {
 +        #[cfg(target_os = "android")]
 +        if let Some(session) = android_session::for_addr(addr) {
