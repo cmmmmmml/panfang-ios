@@ -55,6 +55,8 @@ jobs:
           $PB -c 'Add :NSMicrophoneUsageDescription string 盘坊需要访问麦克风以录制实况照片视频。' "$PLIST" 2>/dev/null || true
           $PB -c 'Add :UIBackgroundModes array' "$PLIST" 2>/dev/null || true
           $PB -c 'Add :UIBackgroundModes:0 string bluetooth-central' "$PLIST" 2>/dev/null || true
+          $PB -c 'Add :UIFileSharingEnabled bool true' "$PLIST" 2>/dev/null || $PB -c 'Set :UIFileSharingEnabled true' "$PLIST"
+          $PB -c 'Add :LSSupportsOpeningDocumentsInPlace bool true' "$PLIST" 2>/dev/null || $PB -c 'Set :LSSupportsOpeningDocumentsInPlace true' "$PLIST"
           cat "$PLIST"
 
 
@@ -82,10 +84,10 @@ jobs:
           rm -rf Payload Panfang.ipa
           mkdir -p Payload
           cp -R "$APP" Payload/Panfang.app
-          zip -qry Panfang-0.6.8-noupdate-unsigned.ipa Payload
-          ls -lh Panfang-0.6.8-noupdate-unsigned.ipa
+          zip -qry Panfang-0.6.8-devsave-unsigned.ipa Payload
+          ls -lh Panfang-0.6.8-devsave-unsigned.ipa
 
       - uses: actions/upload-artifact@v4
         with:
           name: Panfang-ipa
-          path: Panfang-0.6.8-noupdate-unsigned.ipa
+          path: Panfang-0.6.8-devsave-unsigned.ipa
