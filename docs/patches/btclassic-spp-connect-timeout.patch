@@ -1,0 +1,9 @@
+# 历史条目：2026-10-17 的 SPP 建链硬超时与错误透传
+#
+# 当前可应用补丁统一由 scripts/init-upstream.sh 维护：
+#   plugins/btclassic-spp  → btclassic-spp-local-changes.patch
+#   modules/bluetooth    → bluetooth-local-changes.patch
+#
+# 当前 SPP 单轮上限 15.5 秒，SDP 等待上限 500ms，标准 UUID 每条至多
+# 4.5 秒。先为 channel 5/1 的 insecure 与 secure 候选各预留 850ms。
+# 只有到达整轮截止时间才返回 RFCOMM_CONNECT_DEADLINE。

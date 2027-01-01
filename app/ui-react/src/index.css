@@ -1,0 +1,682 @@
+/* 离线：不加载 Google Fonts（App 不联网），字体走系统字体栈 */
+@import 'tailwindcss';
+@source not './ab';
+
+/* 首屏两张大卡的标题：思源宋体（Noto Serif SC）子集，只含标题用字，SIL OFL 1.1 */
+@font-face {
+  font-family: 'Panfang Serif';
+  src: url('./assets/fonts/panfang-serif.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+/*
+ * 宋体只给「首屏选择卡」的主标题用（design.md §4 #24）。
+ * 副标题仍用系统无衬线，字号 14px，保证主标题是主视觉。
+ */
+.font-brand-serif {
+  font-family: 'Panfang Serif', 'Noto Serif SC', 'Songti SC', serif;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+@theme {
+  --font-sans: 'Plus Jakarta Sans', 'Noto Sans SC', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+body {
+  font-family: var(--font-sans);
+  /* 键盘弹起 / WebView 缩高时露出来的是页面底色；跟随主题（见 theme.css） */
+  background-color: var(--pf-page);
+  color: var(--pf-ink);
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior: none;
+}
+
+/* 交由 Miuix 物理橡皮筋接管边界拉伸，关闭 Android 12+ 系统自带的 scaleY 拉伸形变 */
+[data-rb="y"] {
+  overscroll-behavior-y: none;
+}
+[data-rb="x"] {
+  overscroll-behavior-x: none;
+}
+[data-rb-tab="1"] {
+  contain: layout style;
+}
+.pf-list-item {
+  contain: layout style paint;
+}
+/* 集市卡片不能带 paint：预览屏面的柔和外投影会被裁掉 */
+/* 四边等宽透明边框保持两端为正半圆，36px 胶囊保留 44px 触控区。 */
+.pf-compact-action {
+  min-width: 88px;
+  min-height: 44px;
+  border: 4px solid transparent;
+  background-clip: padding-box;
+  border-radius: 9999px;
+}
+
+.pf-market-item {
+  contain: layout style;
+}
+
+/* 集市表盘预览的屏框：只留一层柔和外投影，边缘线交给贴合 Squircle 路径的 SVG */
+.pf-market-dial {
+  box-shadow: var(--pf-dial-shadow);
+}
+
+/* 盖板玻璃：纯斜向反光（描边高光由 SVG 沿平滑圆角路径绘制） */
+.pf-market-dial-sheen {
+  background: var(--pf-dial-glare);
+}
+
+/* 隐藏滚动条 */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* 页面与滚动回弹分层，结束后释放合成层。 */
+:root {
+  --pf-ease-out: cubic-bezier(.23, 1, .32, 1);
+  --pf-glide: cubic-bezier(.16, 1, .3, 1);
+  --pf-settle: cubic-bezier(.2, 1.12, .36, 1);
+  --pf-enter: 280ms;
+  --pf-sheet-exit: 170ms;
+}
+@keyframes pageEnter {
+  from { opacity: 0; transform: translateY(6px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+.page-enter-anim, .page-return-anim { animation: pageEnter var(--pf-enter) var(--pf-glide); }
+
+/* 小按钮与大卡片的按压幅度分开，避免大卡片边缘移动太远。 */
+.pf-press, .pf-press-card {
+  transition: transform 160ms var(--pf-ease-out), opacity 120ms var(--pf-ease-out);
+}
+.pf-press { --pf-press-scale: .97; }
+.pf-press-card { --pf-press-scale: .99; }
+@media (prefers-reduced-motion: no-preference) {
+  .pf-press:active:not(:disabled), .pf-press-card:active:not(:disabled) {
+    transform: scale(var(--pf-press-scale, .97));
+    transition-duration: 80ms;
+  }
+  .pf-press:focus-visible:active, .pf-press-card:focus-visible:active {
+    transform: none;
+  }
+}
+
+/* 景深抠图扫描光带：柔和光带在预览画布内上下往复 */
+@keyframes wfScanBeam {
+  0% {
+    opacity: 0.12;
+    transform: translateY(0) scaleY(0.9);
+  }
+  22% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 0.42;
+  }
+  78% {
+    opacity: 0.78;
+  }
+  100% {
+    opacity: 0.12;
+    transform: translateY(260%) scaleY(1.08);
+  }
+}
+
+.wf-scan-beam {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wf-scan-beam::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -60%;
+  height: 60%;
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.3) 48%,
+    rgba(255, 255, 255, 0.5) 50%,
+    rgba(255, 255, 255, 0.3) 52%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: wfScanBeam 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+  will-change: transform, opacity;
+}
+
+/* 遮罩与轻提示 */
+@keyframes pfMaskIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes pfMaskOut {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* 轻加载胶囊（BusyOverlay）的轻微缩放淡入，不抢主流程注意力 */
+@keyframes pfToastPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.pf-mask-in { animation: pfMaskIn 160ms var(--pf-ease-out); }
+.pf-mask-out { animation: pfMaskOut 160ms var(--pf-ease-out) forwards; }
+.pf-pop-in { animation: pfToastPopIn 200ms var(--pf-ease-out); }
+
+/* SheetPresence 在退场时保持同一个节点，快速开关可从当前帧反向。 */
+.pf-sheet-layer, .pf-device-mask {
+  opacity: 0;
+  transition: opacity var(--pf-sheet-exit) var(--pf-ease-out);
+}
+.pf-sheet-layer[data-pf-shown], .pf-device-layer[data-pf-shown] > .pf-device-mask {
+  opacity: var(--pf-dim, 1);
+  transition: opacity var(--pf-enter) var(--pf-glide);
+}
+.pf-sheet-layer > .pf-sheet-in {
+  transform: translateY(32px) scale(.97);
+  transition: transform var(--pf-sheet-exit) var(--pf-ease-out);
+}
+.pf-sheet-layer[data-pf-shown] > .pf-sheet-in {
+  transform: none;
+  transition: transform var(--pf-enter) var(--pf-settle);
+}
+.pf-sheet-layer[inert] > .pf-sheet-in { transform: translateY(22px) scale(.98); }
+.pf-sheet-layer[inert], .pf-device-layer[inert] { pointer-events: none; }
+
+/* 限定起步距离，设备越多也不会在第一帧跨过大半屏。拖拽关闭继续向下。 */
+.pf-device-panel {
+  /* 保持整组透明度合成到最后一张卡片停稳，避免中途拆层。 */
+  --pf-drawer-enter: 400ms;
+  opacity: 0;
+  transform: translateY(40px);
+  transition: transform var(--pf-sheet-exit) ease-out, opacity var(--pf-sheet-exit) ease-out;
+}
+.pf-device-layer[inert] > .pf-device-panel[data-dismiss] {
+  transform: translateY(100%);
+}
+.pf-device-layer[data-pf-shown] > .pf-device-panel {
+  opacity: 1;
+  /* 面板停稳后仍有卡片在入场，保持同一合成层直到托盘卸载。 */
+  transform: translate3d(0, var(--pf-drag, 0px), 0);
+  transition: transform var(--pf-enter) cubic-bezier(.24,.78,.28,1), opacity var(--pf-drawer-enter) cubic-bezier(.16,.88,.25,1);
+}
+/* 回位只在面板内部小幅回弹，不把底边拉离屏幕。 */
+.pf-device-layer[data-pf-shown] > .pf-device-panel[data-returning] {
+  transition-timing-function: linear(0, .52 15%, .84 30%, .98 48%, 1 56%, .974 72%, 1);
+}
+.pf-device-layer[data-dragging] > .pf-device-mask,
+.pf-device-layer[data-dragging] > .pf-device-panel { transition: none; }
+.pf-device-handle { transition: transform 140ms var(--pf-ease-out); }
+.pf-device-layer[data-dragging] .pf-device-handle {
+  transform: scaleX(1.2);
+  background-color: var(--pf-bd-15);
+}
+
+/* 主标签切换。translate 与触摸回弹写入的 transform 独立，旧内核只淡入。 */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes pfTabEnter {
+    from { opacity: 0; translate: 0 6px; scale: .985; }
+    to { opacity: 1; translate: none; scale: none; }
+  }
+  [data-tab-motion] [data-rb-tab] {
+    animation: pfTabEnter var(--pf-enter) var(--pf-glide);
+  }
+  @keyframes pfCardIn {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: none; }
+  }
+  .pf-device-panel .pf-device-card:nth-child(-n+5) {
+    /* 统一收尾，避免前几张卡片先后退出合成时打断后面的卡片。 */
+    animation: pfCardIn calc(var(--pf-drawer-enter) - var(--pf-delay, 24ms)) var(--pf-ease-out) backwards;
+    animation-delay: var(--pf-delay, 24ms);
+  }
+  .pf-device-card:nth-child(2) { --pf-delay: 48ms; }
+  .pf-device-card:nth-child(3) { --pf-delay: 72ms; }
+  .pf-device-card:nth-child(4) { --pf-delay: 96ms; }
+  .pf-device-card:nth-child(5) { --pf-delay: 120ms; }
+
+  @keyframes pfTabSelect {
+    0% { transform: scale(.95); }
+    48% { transform: translateY(-2px) scale(1.08); }
+    100% { transform: scale(1); }
+  }
+  .pf-bottombar[data-pf-bottombar] button svg {
+    transition: transform 140ms var(--pf-ease-out);
+  }
+  .pf-bottombar[data-pf-bottombar] button:active svg {
+    transform: scale(.95);
+    transition-duration: 70ms;
+  }
+  [data-tab-motion] .pf-bottombar[data-pf-bottombar] [aria-current="page"] svg {
+    animation: pfTabSelect 260ms ease-out;
+  }
+}
+
+/* 新画面实时渲染，旧画面在上层淡出。Tab 底栏单独合成，避免旧选中态重影。 */
+:root[data-pf-nav]::view-transition { pointer-events: none; }
+:root[data-pf-nav]::view-transition-group(*) { animation: none; }
+:root[data-pf-nav]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+:root[data-pf-nav]::view-transition-old(root) {
+  z-index: 1;
+  mix-blend-mode: normal;
+  animation: pfRecede 180ms var(--pf-ease-out) both;
+}
+:root[data-pf-nav="back"]::view-transition-old(root) { animation-name: pfRetreat; }
+:root[data-pf-nav="tab"] .pf-bottombar[data-pf-bottombar] { view-transition-name: pf-nav-bar; }
+:root[data-pf-nav]::view-transition-old(pf-nav-bar) { display: none; }
+:root[data-pf-nav]::view-transition-new(pf-nav-bar) { animation: none; }
+@keyframes pfRecede { to { opacity: 0; transform: scale(.982); } }
+@keyframes pfRetreat { to { opacity: 0; transform: translateY(12px) scale(.99); } }
+
+@keyframes pfTabFade {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.pf-tab-fade {
+  animation: pfTabFade 180ms var(--pf-ease-out);
+}
+
+@keyframes wfIndeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(330%);
+  }
+}
+
+.wf-indeterminate {
+  animation: wfIndeterminate 1.35s ease-in-out infinite;
+}
+
+/* 抽帧进度条上的流动高光：进度填满后仍在动，避免「卡住」的错觉 */
+@keyframes wfShimmer {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(420%);
+  }
+}
+
+.wf-shimmer {
+  animation: wfShimmer 1.15s linear infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes wallpaper-in {
+    from { opacity: 0; transform: translateY(-8px) scale(.72); }
+    70% { opacity: 1; transform: scale(1.06); }
+    to { transform: scale(1); }
+  }
+
+  .pf-wallpaper-in {
+    animation: wallpaper-in 320ms var(--pf-settle);
+  }
+}
+
+.pf-reveal { display: grid; grid-template-rows: 0fr; opacity: 0; }
+.pf-reveal[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
+.pf-progress { overflow: hidden; margin-top: 1.25rem; height: .375rem; }
+.pf-progress[data-done="true"] { height: 0; margin-top: 0; opacity: 0; }
+.pf-progress-fill { transform-origin: left; }
+.pf-progress-fill[data-pending="true"] { opacity: .45; }
+@media (prefers-reduced-motion: no-preference) {
+  .pf-progress-fill[data-pending="true"] { opacity: 1; animation: pfPending 1.3s ease-in-out infinite alternate; }
+  @keyframes pfPending {
+    from { transform: translateX(0) scaleX(.32); }
+    to { transform: translateX(68%) scaleX(.32); }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pf-reveal { transition: grid-template-rows 220ms var(--pf-glide), opacity 160ms ease-out; }
+  .pf-light { transition: background-color 240ms ease-out; }
+  .pf-thumb { transition: transform 240ms var(--pf-settle), border-color 140ms ease-out; }
+  .pf-thumb[data-pf-sliding] { transform: scale(1.18); transition-duration: 90ms; }
+  .pf-mask-slider { transition-timing-function: var(--pf-settle); }
+  .pf-segments button {
+    transition: scale 260ms var(--pf-settle), background-color 180ms ease-out,
+                color 160ms ease-out, box-shadow 180ms ease-out;
+  }
+  .pf-segments button[aria-pressed="true"] { animation: pfSelect 240ms var(--pf-settle); }
+  .pf-segments button:active { scale: .96; transition-duration: 80ms; }
+  .pf-choice[aria-pressed="true"] > :first-child { animation: pfSelect 260ms var(--pf-settle); }
+  @keyframes pfSelect { from { scale: .92; opacity: .8; } }
+  .pf-progress-fill { transition: transform 240ms var(--pf-ease-out); }
+  .pf-progress[data-done="true"] .pf-progress-fill { transition-duration: 140ms; }
+  .pf-progress[data-done="true"] {
+    transition: height 160ms 140ms, margin-top 160ms 140ms, opacity 140ms 140ms;
+  }
+  .pf-complete { animation: pfCheck 300ms 100ms var(--pf-settle) backwards; }
+  @keyframes pfCheck {
+    from { opacity: 0; transform: scale(.64); }
+    65% { opacity: 1; transform: scale(1.09); }
+    to { transform: none; }
+  }
+  [data-pf-toast] { animation: pfTabFade 200ms var(--pf-glide); }
+  [data-pf-toast="success"] svg { animation: pfCheck 280ms var(--pf-settle); }
+  [data-pf-toast="error"] svg { animation: pfAlert 240ms ease-out; }
+  @keyframes pfAlert {
+    25% { transform: translateX(-2px); }
+    60% { transform: translateX(2px); }
+  }
+}
+
+/* —— 系统安全区 ——
+   App 在安卓上是全屏（MainActivity 调了 enableEdgeToEdge），顶部要让开系统状态栏、
+   底部固定栏要让开手势条。env(safe-area-inset-*) 在多数安卓 WebView 上只反映刘海/挖孔
+   （普通机型为 0），所以每个都带最小兜底值，取不到 env() 时也不会贴住系统栏。 */
+
+/* 各页顶部内边距（优先使用 Native 注入的真实状态栏高度 --pf-status-bar-h） */
+.safe-top {
+  padding-top: max(var(--pf-status-bar-h, 38px), calc(env(safe-area-inset-top, 0px) + 8px));
+}
+
+/* 顶栏空条（旧版兜底样式，页面里已不再使用；一级页顶栏现在由 App.tsx 渲染 .pf-topbar-blur）。
+   2026-10-30 起一级页的大标题由 App.tsx 的全局折叠标题统一渲染（滚动时缩小并滑到顶部居中），
+   这一条只作为兜底样式保留，页面里不再单独放。 */
+.top-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 25;
+  height: 70px;
+  background: var(--pf-page);
+}
+
+/* 一级页（首页/集市/管理/设置）内容起点：status bar + 56px。 */
+.safe-top-tab {
+  padding-top: calc(var(--pf-status-bar-h, 38px) + 56px);
+}
+
+/* 顶栏：无遮罩 2 层裁切高度纯渐进模糊（相比 3 层减少一级串行 backdrop-filter GPU 读回，
+   同时通过上半段 14px 强模糊 + 全高 6px 渐隐柔焦保留饱满无断层毛玻璃观感）。 */
+.pf-topbar-blur {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  pointer-events: none;
+}
+
+.pf-frost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  -webkit-backdrop-filter: blur(var(--pf-frost-r));
+  backdrop-filter: blur(var(--pf-frost-r));
+}
+
+.pf-frost-1 {
+  height: 68%;
+  --pf-frost-r: 14px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 32%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 32%, transparent 100%);
+}
+.pf-frost-2 {
+  height: 100%;
+  --pf-frost-r: 6px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.6) 48%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.6) 48%, transparent 100%);
+}
+
+/* 一级页大标题已回归滚动流，随列表 1:1 跟手滚动；仅在折叠为小标题时轻淡出防止重影。 */
+.pf-title-big {
+  opacity: 1;
+  will-change: opacity;
+  transform: translateZ(0);
+  transition: opacity 150ms ease;
+}
+.pf-title-big[data-hide="1"] {
+  opacity: 0;
+}
+.pf-title-small {
+  opacity: 0;
+  transform: scale(0.96);
+  transform-origin: center top;
+  will-change: opacity, transform;
+  transition:
+    opacity 220ms cubic-bezier(0, 0, 0.2, 1),
+    transform 220ms cubic-bezier(0, 0, 0.2, 1);
+}
+.pf-title-small[data-show="1"] {
+  opacity: 1;
+  transform: scale(1);
+}
+
+
+/* 二级页内容起点：status bar + 56px（留白在滚动容器内部，内容照常从顶栏下面滚过）。 */
+.subpage-top {
+  padding-top: calc(var(--pf-status-bar-h, 38px) + 56px);
+}
+
+/* 底部 Tab 栏顶边的 0.5px 发丝线（Miuix 那种贴着页面的一条细线）。 */
+.pf-hairline-top {
+  border-top: 0.5px solid var(--pf-hairline);
+}
+
+/* 卡片统一描边：和搜索框、胶囊同一档（--pf-bd-5），避免「有的有边有的没边」。
+   只加 border，不碰 background —— 带 hover:bg / 条件底色的卡片仍然按原样工作。 */
+.pf-card-border {
+  border: 1px solid var(--pf-bd-5);
+}
+
+/* 底部 Tab 栏：半透明卡片底 + 均匀模糊。
+   这里**不做**渐变模糊（顶栏那套是自上而下衰减的），底栏只要一层平铺的模糊：
+   渐变放在底栏会像顶栏的倒影，反而更花；平铺模糊足够让滚动内容透一点过来。
+   底色 alpha 压到 0.82：能看见一点背景，又不会让图标和文字失去对比。 */
+.pf-bottombar {
+  background: var(--pf-bar-fill);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+/* 设备托盘覆盖底栏时，省去下面一层全宽的背景模糊。 */
+.pf-bottombar[data-drawer-covered] {
+  background: var(--pf-card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* 部分 WebView 不上报系统按键高度。取较大值避免重复留白，手势区沿用原有比例。 */
+:root {
+  --pf-bottom-inset: max(var(--pf-nav-h, 0px), env(safe-area-inset-bottom, 0px));
+}
+.safe-bottom {
+  padding-bottom: calc(4px + max(var(--pf-tab-inset, 0px), env(safe-area-inset-bottom, 0px) * 0.7));
+}
+
+/* 编辑页底部固定操作栏（第三轮：10px + 手势条安全区） */
+.safe-bottom-bar {
+  padding-bottom: calc(10px + var(--pf-bottom-inset));
+}
+
+/* 裁剪页底部控制面板（第三轮：14px + 手势条安全区） */
+.safe-bottom-panel {
+  padding-bottom: calc(14px + var(--pf-bottom-inset));
+}
+
+/* 底部弹层外层：safe-bottom 只给 Tab 栏留 4px 贴底缝，
+   弹层需要 20px 起步的悬浮底距，再叠加手势条安全区（必须写在 .safe-bottom 之后覆盖它）。 */
+.pf-sheet-layer {
+  padding-bottom: calc(20px + var(--pf-bottom-inset));
+}
+
+/* 顶栏 = 半透明 + 渐进模糊（.pf-topbar-blur）；底部 Tab 栏 = 半透明底 + 均匀模糊 + 0.5px 发丝线 */
+
+/* —— 壁纸生成器「纯色」自定义滑杆 ——
+   轨道用 CSS 变量传入（色相彩虹条 / 黑-当前色-白），拇指统一白色圆点。
+   Chrome 83 起支持 ::-webkit-slider-runnable-track / thumb。 */
+.gen-color-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 36px;
+  background: transparent;
+  cursor: pointer;
+}
+.gen-color-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--gen-track, var(--pf-bg-10));
+}
+.gen-color-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: var(--pf-card);
+  border: 2px solid var(--pf-bd-15);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+.gen-color-range:focus {
+  outline: none;
+}
+
+/* —— 壁纸生成器的数值滑杆（缩放/旋转/压暗/模糊）——
+   **必须自己画 thumb**：原生 accent-color 的圆点大小由内核决定，
+   Chrome 83 与新内核长得不一样 → 同一屏里两个滑杆一大一小。
+   这里跟 .gen-color-range 用同一套尺寸（轨道 6px、白点 20px + 描边）。 */
+.gen-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 36px;
+  background: transparent;
+  cursor: pointer;
+}
+.gen-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--pf-bg-10);
+}
+.gen-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: var(--pf-card);
+  border: 2px solid var(--pf-bd-15);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+.gen-slider:focus {
+  outline: none;
+}
+
+/* —— 浮层动效（已停用）——
+   2026-11-07 起生成器页改成单页滚动，不再有弹出托盘，这两组 keyframes 保留只为
+   兼容可能残留的类名；新代码不要再引用。 */
+
+/* —— 色板容器 ——
+   2026-11-07：**这里不能自己做滚动**。外层编辑区已经是 `overflow-y-auto`，
+   再套一层 `overflow-y:auto` 就是嵌套滚动，WebView 里手指一进去手势就被内层吃掉，
+   整页刷不动（用户报的「选纯色后列表卡住」）。
+   现在只留内边距，色板跟着页面一起滚。 */
+.gen-swatch-scroll {
+  padding: 10px 6px;
+}
+
+/* 色球逐个弹出：**已停用**。
+   每个球挂 will-change 会把它提成独立合成层，十几个层叠在一起，
+   滚动时明显发涩（用户报「滑动很不流畅」）。色板只是静态选项，不需要动效。 */
+
+:root { --pf-gutter: 20px; }
+@media (max-width: 359px) {
+  :root { --pf-gutter: 16px; }
+}
+.pf-gutter { padding-left: var(--pf-gutter); padding-right: var(--pf-gutter); }
+/* 列表显示两行，弹层标题完整换行。 */
+.pf-scroll-name {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[role="dialog"] .pf-scroll-name, .pf-sheet-in .pf-scroll-name {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+.pf-segments button[aria-pressed="true"] {
+  color: var(--pf-primary);
+  box-shadow: inset 0 0 0 1px var(--pf-primary-25), 0 1px 3px var(--pf-bd-8);
+}
+.pf-panel {
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--pf-card);
+  border: 1px solid var(--pf-bd-5);
+}
+.pf-sheet-layer > .pf-sheet-in {
+  max-height: min(84vh, 100%);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 24px;
+}
+.pf-sheet-layer > .pf-sheet-in > * { flex-shrink: 0; }
+.pf-sheet-layer > .pf-sheet-in > .min-h-0,
+.pf-sheet-layer > .pf-sheet-in > .shrink { flex-shrink: 1; }
+.pf-sheet-layer > .pf-sheet-in > .safe-bottom { padding-bottom: 20px; }
+button:focus-visible, input:focus-visible, [tabindex]:focus-visible, a:focus-visible {
+  outline: 2px solid var(--pf-primary);
+  outline-offset: -2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-enter-anim, .page-return-anim, .pf-tab-fade, .pf-mask-in, .pf-mask-out,
+  .pf-pop-in, .wf-scan-beam, .wf-shimmer, .wf-indeterminate, .animate-pulse {
+    animation: none !important;
+  }
+  .pf-sheet-layer, .pf-sheet-layer > .pf-sheet-in, .pf-device-panel, .pf-device-mask,
+  .pf-device-handle, .pf-press, .pf-press-card, .transition-transform {
+    transition: none !important;
+  }
+  :root[data-pf-nav]::view-transition-old(root) { animation: none; opacity: 0; }
+  .pf-press:active:not(:disabled), .pf-press-card:active:not(:disabled) { opacity: .78; }
+}

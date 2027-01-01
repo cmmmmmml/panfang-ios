@@ -1,0 +1,5 @@
+# 历史条目：2026-10-18 的解配对等待
+#
+# 当前实现随 btclassic-spp-local-changes.patch 应用，由 scripts/init-upstream.sh
+# 管理。removeBond() 请求之后轮询 bondState，最多等待 2 秒。盘坊先保留配对，
+# 首轮候选耗尽且发现旧配对通道冲突时，才在剩余预算内安排一次解配对建链。

@@ -1,0 +1,76 @@
+name: build-ios
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Init upstream sources
+        run: bash scripts/init-upstream.sh
+
+      - name: Install frontend deps and build UI
+        run: |
+          npm --prefix app/ui-react ci
+          npm --prefix app/ui-react run build
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version '^2' --locked
+
+      - name: Init iOS project
+        working-directory: app
+        run: cargo tauri ios init --ci
+
+      - name: Patch Info.plist capabilities
+        run: |
+          set -e
+          PLIST=$(find app/src-tauri/gen/apple -name 'Info.plist' | head -n 1)
+          echo "Plist: $PLIST"
+          PB=/usr/libexec/PlistBuddy
+          $PB -c 'Add :CFBundleDisplayName string 盘坊' "$PLIST" 2>/dev/null || $PB -c 'Set :CFBundleDisplayName 盘坊' "$PLIST"
+          $PB -c 'Add :NSBluetoothAlwaysUsageDescription string 盘坊需要使用蓝牙连接你的小米/vivo穿戴设备以安装表盘和快应用。' "$PLIST" 2>/dev/null || true
+          $PB -c 'Add :NSBluetoothPeripheralUsageDescription string 盘坊需要使用蓝牙连接你的穿戴设备。' "$PLIST" 2>/dev/null || true
+          $PB -c 'Add :NSLocalNetworkUsageDescription string 盘坊需要访问本地网络以下载表盘资源。' "$PLIST" 2>/dev/null || true
+          $PB -c 'Add :NSPhotoLibraryUsageDescription string 盘坊需要访问相册以选择照片制作表盘壁纸。' "$PLIST" 2>/dev/null || true
+          $PB -c 'Add :NSPhotoLibraryAddUsageDescription string 盘坊需要保存生成的表盘图片到相册。' "$PLIST" 2>/dev/null || true
+          $PB -c 'Add :NSCameraUsageDescription string 盘坊需要使用相机拍摄照片制作表盘。' "$PLIST" 2>/dev/null || true
+          $PB -c 'Add :NSMicrophoneUsageDescription string 盘坊需要访问麦克风以录制实况照片视频。' "$PLIST" 2>/dev/null || true
+          $PB -c 'Add :UIBackgroundModes array' "$PLIST" 2>/dev/null || true
+          $PB -c 'Add :UIBackgroundModes:0 string bluetooth-central' "$PLIST" 2>/dev/null || true
+          cat "$PLIST"
+
+      - name: Build iOS unsigned archive
+        working-directory: app
+        env:
+          CI: 'true'
+        run: cargo tauri ios build --target aarch64 --no-sign --ci
+
+      - name: Package IPA
+        run: |
+          set -e
+          APP=$(find app/src-tauri/gen/apple/build -type d -name '*.app' | head -n 1)
+          echo "App: $APP"
+          rm -rf Payload Panfang.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/Panfang.app
+          zip -qry Panfang-0.6.7-unsigned.ipa Payload
+          ls -lh Panfang-0.6.7-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Panfang-ipa
+          path: Panfang-0.6.7-unsigned.ipa
