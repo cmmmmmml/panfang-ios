@@ -8825,6 +8825,7 @@ function useAppController() {
       installBeat.current = Date.now();
       const { r } = await transferPaidResource(product, variant, addr, fileIds, batch, firmwareTarget, link, companion, dependencies);
       if (r?.cancelled) return cancelled;
+      if (r?.savedToPhone) return { ok: true, detail: "已保存到手机" };
       const total = Math.max(1, fileIds?.length ?? 0, r?.total ?? 0);
       if (!r?.installed) return { ok: false, pause: unknownInstall };
       if (r.installed < total)
@@ -9228,6 +9229,12 @@ function useAppController() {
         const { r, installedId } = await transferPaidResource(product, variant, addr, fileIds, batch, firmwareTarget,
           link, companionTakeover, variant.ext?.[installedBundleIds]);
         paidTarget.current = null;
+        if (r?.savedToPhone) {
+          setInstallProgress(100);
+          closeInstallSheet();
+          showToast("已保存到手机：文件 App → 盘坊 → 盘坊下载", "success");
+          return;
+        }
         const editor = link && !r?.cancelled && (r?.installed ?? 0) > 0 ? link : null;
         const asset = variant.ext?.paidSupplement ?? product.ext?.paidSupplement;
         const confirmed = !r?.cancelled && (r?.installed ?? 0) >= Math.max(1, fileIds?.length ?? 0, r?.total ?? 0);
