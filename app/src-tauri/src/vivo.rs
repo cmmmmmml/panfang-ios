@@ -206,6 +206,13 @@ fn stored_channel(app: &AppHandle, addr: &str) -> Option<String> {
 }
 
 fn attempts_for_device(app: &AppHandle, addr: &str) -> Vec<&'static str> {
+    // iOS 没有经典蓝牙 SPP，只能走 BLE。
+    #[cfg(target_os = "ios")]
+    {
+        let _ = (app, addr);
+        return vec!["ble"];
+    }
+    #[cfg(not(target_os = "ios"))]
     match stored_channel(app, addr).as_deref() {
         Some("ble") => vec!["ble", "spp"],
         _ => vec!["spp", "ble"],
@@ -318,6 +325,13 @@ async fn transport_connect(addr: &str, ct: ConnectType, attempt: &ConnectionAtte
 }
 
 fn attempts_for(mode: &str) -> Vec<&'static str> {
+    // iOS 没有经典蓝牙 SPP，只能走 BLE。
+    #[cfg(target_os = "ios")]
+    {
+        let _ = mode;
+        return vec!["ble"];
+    }
+    #[cfg(not(target_os = "ios"))]
     match mode {
         "spp" => vec!["spp"],
         "ble" => vec!["ble"],
