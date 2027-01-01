@@ -14,8 +14,10 @@ import { paidPurpose } from "../app/marketUtils";
 import { evaluatePurePluginCompatibility, isPurePluginDeliveryProduct } from "../plugin";
 import { HistoryPreview } from "../components/ResourceHistory";
 import { useAppCtx } from "../app/AppContext";
+import { isDevSaveToPhone } from "../app/devMode";
 
 export function PaidAndPhotoPages() {
+  const devSaveToPhone = isDevSaveToPhone();
   const [paidFilter, setPaidFilter] = React.useState<"all" | ResourcePurpose>("all");
   const {
     currentStep, openBundleDetail,
@@ -210,6 +212,9 @@ export function PaidAndPhotoPages() {
                   <p className="pf-note px-1 pb-2">绑定后可换机同步。未绑定时卸载，需联系技术支持恢复资源。</p>
                 )}
               </div>
+              {devSaveToPhone && (
+                <p className="pf-note mb-3 px-1">开发者选项已开启：点「下载」只保存到手机，位置是「文件」App → 盘坊 → 盘坊下载，不写入手环。</p>
+              )}
               {paidError ? (
                 <EmptyState title="同步失败" note={paidError} alert>
                   <PfButton aria-label="重新同步" fullWidth size="lg" onClick={() => void loadPaidList()}>重试</PfButton>
@@ -321,7 +326,7 @@ export function PaidAndPhotoPages() {
                         : paidScreen ? "暂不支持当前设备" : "暂时无法识别当前设备"
                     : hasUpdate ? "可更新" + (versionText ? "　" + versionText : "")
                     : v.installed ? (purpose === "resource_pack" ? "已导入" : "已安装") : versionText || "可安装");
-                  const action = hasUpdate ? "更新" : purpose === "resource_pack" ? (v?.installed ? "重新导入" : "导入") : v?.installed ? "重新安装" : "安装";
+                  const action = devSaveToPhone ? "下载" : hasUpdate ? "更新" : purpose === "resource_pack" ? (v?.installed ? "重新导入" : "导入") : v?.installed ? "重新安装" : "安装";
                   return (
                     <div key={p.product_id} className="relative mb-3 flex flex-wrap items-center gap-x-3 max-[359px]:gap-x-2 rounded-[20px] bg-[var(--pf-card)] pf-card-border p-3">
                       <div className="flex w-14 shrink-0 items-center justify-center">
