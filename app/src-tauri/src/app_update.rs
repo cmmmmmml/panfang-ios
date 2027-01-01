@@ -123,6 +123,24 @@ fn download_dir(_app: &tauri::AppHandle) -> std::path::PathBuf {
 }
 
 /// 检查更新（不下载）。`available=false` 时界面显示「已是最新版本」。
+/// iOS 自签版无法安装安卓更新包，直接在前端/后端拦截更新检查，永不请求更新服务器、不弹更新窗。
+#[cfg(target_os = "ios")]
+#[tauri::command]
+pub async fn app_update_check(
+    app: tauri::AppHandle,
+    _state: tauri::State<'_, AppState>,
+) -> Result<Value, String> {
+    let st = local_status(&app)?;
+    Ok(json!({
+        "current": LOCAL_VERSION,
+        "current_code": st.version_code,
+        "can_install": st.can_install,
+        "available": false,
+        "mandatory": false,
+    }))
+}
+
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub async fn app_update_check(
     app: tauri::AppHandle,
