@@ -88,6 +88,7 @@ PINNED_MODULES = [
             "core-network-off.patch",
             "core-install-ext.patch",
             "core-plugin-write-guard.patch",
+            "core-quickapp-version.patch",
         ],
         (),
     ),
