@@ -298,6 +298,15 @@ impl TransportPreference {
     }
 
     fn first(self, model: Option<&str>) -> ConnectType {
+        // iOS 不支持经典蓝牙 SPP（btclassic-spp 插件在 iOS 上会直接抛
+        // "doesn't support ios"），所有穿戴设备一律走 BLE GATT。
+        #[cfg(target_os = "ios")]
+        {
+            let _ = model;
+            return ConnectType::BLE;
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
         let needs_ble = model.is_some_and(|m| {
             let model = m.trim().to_ascii_lowercase();
             let model = model.strip_prefix("xiaomi.").unwrap_or(&model);
@@ -309,6 +318,7 @@ impl TransportPreference {
             ConnectType::BLE
         } else {
             ConnectType::SPP
+        }
         }
     }
 }
