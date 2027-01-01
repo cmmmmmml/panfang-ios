@@ -58,16 +58,12 @@ jobs:
         run: |
           set -e
           for f in $(find app/src-tauri/gen/apple -name '*.swift'); do
-            if ! grep -q 'import CoreBluetooth' "$f"; then
-              python3 - "$f" <<'PY'
-import sys
-p=sys.argv[1]
-s=open(p,encoding='utf-8').read()
-open(p,'w',encoding='utf-8').write('import CoreBluetooth\n'+s)
-PY
+            if ! grep -q '^import CoreBluetooth' "$f"; then
+              printf 'import CoreBluetooth\n' | cat - "$f" > "$f.tmp"
+              mv "$f.tmp" "$f"
             fi
           done
-          find app/src-tauri/gen/apple -name '*.swift' -maxdepth 5 | head
+          find app/src-tauri/gen/apple -name '*.swift' | head
       - name: Build iOS unsigned archive
         working-directory: app
         env:
