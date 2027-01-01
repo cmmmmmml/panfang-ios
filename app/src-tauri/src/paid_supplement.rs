@@ -442,13 +442,21 @@ impl Channel for Live<'_> {
     }
 
     async fn send(&mut self, package: &str, bytes: Zeroizing<Vec<u8>>) -> Result<()> {
-        corelib::device::thirdparty_app::send_encrypted_message(
-            self.link.addr.clone(),
-            package.to_owned(),
-            bytes,
-        )
-        .await
-        .map_err(|_| "请打开手表上的配套快应用后重试".into())
+        #[cfg(not(target_os = "ios"))]
+        {
+            corelib::device::thirdparty_app::send_encrypted_message(
+                self.link.addr.clone(),
+                package.to_owned(),
+                bytes,
+            )
+            .await
+            .map_err(|_| "请打开手表上的配套快应用后重试".into())
+        }
+        #[cfg(target_os = "ios")]
+        {
+            let _ = (package, bytes);
+            Err("iOS 版暂不支持此付费扩展功能".into())
+        }
     }
 
     async fn receive(&mut self, package: &str) -> Result<Value> {
