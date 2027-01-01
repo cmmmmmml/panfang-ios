@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use tauri::Manager;
 
 use aes_gcm::aead::{Aead, AeadInPlace, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -2733,6 +2734,45 @@ async fn vivo_recover_installed_dial(
 /// 普通表盘只装本轮预览并确认的包。快应用和固件包走各自的单包校验。
 /// 记账：整行 `sha` 仍按全量包体算（老逻辑兼容）；逐包快照只更新这次**真正装了的**包，
 /// 这次没勾（或中断没装）的包保留上次指纹（下次仍会提示它有更新）。
+fn phone_file_name(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars() {
+        if ch.is_control() || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+            out.push('_');
+        } else {
+            out.push(ch);
+        }
+    }
+    let trimmed = out.trim().trim_matches('.').to_string();
+    if trimmed.is_empty() { "resource.bin".to_string() } else { trimmed }
+}
+
+fn save_phone_file(app: &tauri::AppHandle, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .document_dir()
+        .map_err(|e| format!("保存到手机失败：{e}"))?;
+    let dir = base.join("盘坊下载");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建下载目录失败：{e}"))?;
+    let safe = phone_file_name(name);
+    let mut path = dir.join(&safe);
+    if path.exists() {
+        let (stem, ext) = match safe.rsplit_once('.') {
+            Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+            _ => (safe.clone(), String::new()),
+        };
+        for n in 1..1000 {
+            let candidate = dir.join(format!("{stem} ({n}){ext}"));
+            if !candidate.exists() {
+                path = candidate;
+                break;
+            }
+        }
+    }
+    std::fs::write(&path, bytes).map_err(|e| format!("写入手机文件失败：{e}"))?;
+    Ok(path)
+}
+
 #[tauri::command]
 pub async fn paid_install(
     app: tauri::AppHandle,
@@ -2747,6 +2787,7 @@ pub async fn paid_install(
     device_code: Option<String>,
     resource_kind: Option<String>,
     package_name: Option<String>,
+    save_only: Option<bool>,
 ) -> Result<Value, String> {
     let active = ActivePaidInstall::start()?;
     let metadata = json!({
@@ -2759,7 +2800,7 @@ pub async fn paid_install(
         async {
             let result = paid_install_inner(
                 app, state, addr, product_id, variant_id, device_name, file_ids, batch_id,
-                firmware_target, device_code, resource_kind, package_name, &active.0,
+                firmware_target, device_code, resource_kind, package_name, save_only, &active.0,
             ).await;
             active.0.finish();
             if let Some(id) = batch_id {
@@ -2795,9 +2836,11 @@ async fn paid_install_inner(
     device_code: Option<String>,
     resource_kind: Option<String>,
     package_name: Option<String>,
+    save_only: Option<bool>,
     control: &PaidInstallControl,
 ) -> Result<Value, String> {
     crate::diag::trace::stage("check_target", serde_json::Value::Null);
+    let save_only = save_only.unwrap_or(false);
     let is_app = resource_kind.as_deref() == Some("quickapp");
     if matches!(resource_kind.as_deref(), Some("canopus_module" | "resource_pack")) {
         return Err("此作品需通过 Canopus 安装，请返回详情重试".into());
@@ -2906,7 +2949,7 @@ async fn paid_install_inner(
         // 这些查询也是蓝牙往返，先喂一口进度，别让前端 35 秒停滞看门狗先开枪。
         emit_progress(&app, "auth", "检查手表表盘列表…", None, None);
     }
-    let mut vivo_dials = if is_vivo_dial {
+    let mut vivo_dials = if is_vivo_dial && !save_only {
         control.until_cancelled(vivo_dial_snapshot(&addr)).await?
     } else {
         None
@@ -2943,6 +2986,7 @@ async fn paid_install_inner(
     // 这次**真正装完**的包（中断时用来记账与回报「装了 N/M 个」）
     let mut completed: Vec<String> = install_files.iter().take(previous)
         .map(|file| file["file_id"].as_str().unwrap_or_default().to_owned()).collect();
+    let mut saved_files: Vec<Value> = Vec::new();
     let mut cancelled = false;
     for (idx, file) in install_files.iter().enumerate().skip(previous) {
         // 用户点了「装完当前就停」：上一个包已经完整装完，这里不再开始下一个。
@@ -2981,7 +3025,7 @@ async fn paid_install_inner(
 
         // vivo 逐包空间预检：每装一个都会再吃掉一份 rpk + 一份表盘，整批只查一次算不准。
         // 查不到（老固件/链路忙）就照常装，但要把「未知」写进诊断，别再静默跳过。
-        if is_vivo_dial {
+        if is_vivo_dial && !save_only {
             // 进批前那次列表查询可能失败（链路忙）：没有列表就没法做「同 ID 先删后装」，
             // 半成品表盘会留在手表上。装第一个包之前再补一次。
             if vivo_dials.is_none() {
@@ -3070,6 +3114,14 @@ async fn paid_install_inner(
         };
         if control.is_cancelled() {
             break;
+        }
+        if save_only {
+            let name = file["file_name"].as_str().unwrap_or("resource.bin");
+            emit_progress(&app, "download", &phase("下载完成，正在保存到手机…"), None, None);
+            let path = save_phone_file(&app, name, &plain)?;
+            saved_files.push(json!({"name": name, "path": path.to_string_lossy().to_string()}));
+            completed.push(file_id.clone());
+            continue;
         }
         // Includes vivo replacement, where removal precedes the transfer lock.
         control.until_cancelled(target.verify(&addr, &supervisor, generation)).await??;
@@ -3237,6 +3289,22 @@ async fn paid_install_inner(
 
     if control.is_cancelled() && completed.is_empty() {
         return Err(CANCELLED_BY_USER.into());
+    }
+
+    if save_only {
+        let done = format!(
+            "已保存 {} 个文件到手机（文件 App → 盘坊 → 盘坊下载）",
+            saved_files.len()
+        );
+        emit_progress(&app, "done", &done, None, None);
+        return Ok(json!({
+            "savedToPhone": true,
+            "saved": saved_files,
+            "installed": 0,
+            "total": install_files.len(),
+            "doneIds": completed,
+            "cancelled": cancelled,
+        }));
     }
 
     if is_app {
