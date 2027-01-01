@@ -590,7 +590,7 @@ pub async fn device_ensure_bt_permissions(app: tauri::AppHandle) -> Result<bool,
     {
         let _ = app;
         // 触发 CBCentralManager 初始化并等用户点完系统蓝牙权限框，避免把权限等待算进连接超时。
-        Ok(bluetooth::stdimp::ensure_ble_ready().await)
+        Ok(bluetooth::stdimp::StdImp::ensure_ble_ready().await)
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
