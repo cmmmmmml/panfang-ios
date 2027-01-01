@@ -58,21 +58,22 @@ jobs:
           cat "$PLIST"
 
 
-      - name: Dump iOS project
-        run: |
-          echo '=== files ==='
-          find app/src-tauri/gen/apple -maxdepth 3 -type f | sort
-          echo '=== pbxproj ==='
-          cat app/src-tauri/gen/apple/*.xcodeproj/project.pbxproj
       - name: Build iOS unsigned archive
         working-directory: app
         env:
           CI: 'true'
-          XCODE_XCCONFIG_FILE: ${{ github.workspace }}/app/ios-link.xcconfig
         run: |
-          echo SKIP_BUILD_FOR_DEBUG
-          exit 1
-
+          set -e
+          python3 - <<'PY'
+          import glob
+          p = glob.glob('src-tauri/gen/apple/*.xcodeproj/project.pbxproj')[0]
+          s = open(p, encoding='utf-8').read()
+          if 'OTHER_LDFLAGS' not in s:
+              s = s.replace('buildSettings = {', 'buildSettings = {\n\t\t\t\tOTHER_LDFLAGS = (\n\t\t\t\t\t"$(inherited)",\n\t\t\t\t\t"-framework",\n\t\t\t\t\tCoreBluetooth,\n\t\t\t\t);')
+              open(p, 'w', encoding='utf-8').write(s)
+          print('patched', p)
+          PY
+          tauri ios build --target aarch64 --no-sign --ci
       - name: Package IPA
         run: |
           set -e
