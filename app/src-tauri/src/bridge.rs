@@ -273,10 +273,18 @@ fn emit_connect_started(app: &tauri::AppHandle, addr: &str, request_id: Option<&
 
 pub(crate) const CONNECT_BUDGET: Duration = Duration::from_secs(43);
 const SPP_ROUND: Duration = Duration::from_millis(15_500);
+// 本地补丁：iOS 第一次连手环要扫描附近 BLE、按 MiBeacon 广播里的 MAC 对 CoreBluetooth UUID，
+// 再做 GATT 连接/服务发现；桌面/Android 的 8 秒预算不够（会在扫描阶段直接被外层超时掐掉）。
+#[cfg(target_os = "ios")]
+const BLE_ROUND: Duration = Duration::from_secs(22);
+#[cfg(not(target_os = "ios"))]
 const BLE_ROUND: Duration = Duration::from_secs(8);
 const AUTH_BUDGET: Duration = Duration::from_secs(8);
 const AUTH_RESERVE: Duration = Duration::from_secs(5);
 const CLEANUP_RESERVE: Duration = Duration::from_millis(800);
+#[cfg(target_os = "ios")]
+const SUBSCRIBE_BUDGET: Duration = Duration::from_secs(6);
+#[cfg(not(target_os = "ios"))]
 const SUBSCRIBE_BUDGET: Duration = Duration::from_millis(2500);
 static ATTEMPT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
@@ -578,7 +586,13 @@ pub async fn device_ensure_bt_permissions(app: tauri::AppHandle) -> Result<bool,
             .await
             .map_err(|e| e.to_string())?
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    {
+        let _ = app;
+        // 触发 CBCentralManager 初始化并等用户点完系统蓝牙权限框，避免把权限等待算进连接超时。
+        Ok(bluetooth::stdimp::ensure_ble_ready().await)
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let _ = app;
         Ok(true)
