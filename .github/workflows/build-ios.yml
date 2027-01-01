@@ -29,11 +29,11 @@ jobs:
           npm --prefix app/ui-react run build
 
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version '^2' --locked
+        run: npm install -g @tauri-apps/cli@^2 --no-audit --no-fund
 
       - name: Init iOS project
         working-directory: app
-        run: cargo tauri ios init --ci
+        run: tauri ios init --ci
 
       - name: Patch Info.plist capabilities
         run: |
@@ -57,7 +57,7 @@ jobs:
         working-directory: app
         env:
           CI: 'true'
-        run: cargo tauri ios build --target aarch64 --no-sign --ci
+        run: tauri ios build --target aarch64 --no-sign --ci
 
       - name: Package IPA
         run: |
