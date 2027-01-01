@@ -14,6 +14,7 @@ import { isPaidQuickApp, resourceDeviceCode, resourceKind, resourcePackage, type
 import { resourceProfile } from "../resourceProfile";
 import { recordResource, forgetInstalledResource } from "../resourceRecords";
 import { purchaseIssue } from "../installIssues";
+import { isDevSaveToPhone } from "../devMode";
 
 export interface PaidInstallPicker {
   product: PaidProduct;
@@ -211,6 +212,7 @@ export function createPaidTransfer({
     if (!inv || !isActiveConnection(addr)) throw new Error(paidTargetChanged);
     const isApp = isPaidQuickApp(product, variant);
     const code = resourceDeviceCode(variant) ?? resourceDeviceCode(product);
+    const saveOnly = isDevSaveToPhone();
     const r = (await withStallGuard(
       inv("paid_install", {
         addr,
@@ -222,7 +224,8 @@ export function createPaidTransfer({
         firmwareTarget,
         deviceCode: xiaomiDeviceCode ?? code,
         resourceKind: isApp ? "quickapp" : null,
-        packageName: isApp ? resourcePackage(variant) ?? resourcePackage(product) : null
+        packageName: isApp ? resourcePackage(variant) ?? resourcePackage(product) : null,
+        saveOnly
       }),
       () => inv("cancel_paid_install")
     )) as {
@@ -232,7 +235,11 @@ export function createPaidTransfer({
       total?: number;
       doneIds?: string[];
       cancelled?: boolean;
+      savedToPhone?: boolean;
+      saved?: { name: string; path: string }[];
     } | null;
+
+    if (r?.savedToPhone) return { r, installedId: null };
 
     const installedId = r?.lastId ?? null;
     const linkedIds = isApp ? [resourcePackage(variant) ?? resourcePackage(product) ?? installedId] : r?.installedIds ?? [installedId];
