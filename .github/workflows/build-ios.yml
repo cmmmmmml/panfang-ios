@@ -53,6 +53,21 @@ jobs:
           $PB -c 'Add :UIBackgroundModes:0 string bluetooth-central' "$PLIST" 2>/dev/null || true
           cat "$PLIST"
 
+
+      - name: Link CoreBluetooth framework in Swift target
+        run: |
+          set -e
+          for f in $(find app/src-tauri/gen/apple -name '*.swift'); do
+            if ! grep -q 'import CoreBluetooth' "$f"; then
+              python3 - "$f" <<'PY'
+import sys
+p=sys.argv[1]
+s=open(p,encoding='utf-8').read()
+open(p,'w',encoding='utf-8').write('import CoreBluetooth\n'+s)
+PY
+            fi
+          done
+          find app/src-tauri/gen/apple -name '*.swift' -maxdepth 5 | head
       - name: Build iOS unsigned archive
         working-directory: app
         env:
