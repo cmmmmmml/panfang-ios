@@ -8,6 +8,7 @@ import {
 } from "@phosphor-icons/react";
 import { LEGAL_BASE, APP_BEIAN_NO, BEIAN_URL, ECOSYSTEM_PARTNER, SETTINGS_ROW } from "../app/constants";
 import { useAppCtx } from "../app/AppContext";
+import { isDevSaveToPhone, setDevSaveToPhone } from "../app/devMode";
 
 const licenses = [
   { title: "盘坊源码", detail: "GNU AGPL-3.0", icon: Code, href: "https://github.com/Hobjl-lian/panfang" },
@@ -114,7 +115,9 @@ export function AboutPages() {
     appVersion,
     openLink,
     diagSupportActions,
+    showToast,
   } = useAppCtx();
+  const [devSaveToPhone, setDevSaveToPhoneState] = React.useState(isDevSaveToPhone);
 
   return (
     <>
@@ -161,6 +164,15 @@ export function AboutPages() {
                     detail="AGPL-3.0 与 AstroBox-NG" onClick={() => pushRoute("about/licenses")} />
                   <SettingsRow icon={<ShieldCheck size={20}/>} title="分享使用统计"
                     checked={statsOptIn} detail="帮助改进盘坊的使用体验" onClick={()=>chooseStats(!statsOptIn)}/>
+                  <SettingsRow icon={<Code size={20} />} title="开发者选项：资源只下载到手机"
+                    checked={devSaveToPhone}
+                    detail="我的资源点安装时保存到「文件」App → 盘坊 → 盘坊下载，不写入设备"
+                    onClick={() => {
+                      const next = !devSaveToPhone;
+                      setDevSaveToPhone(next);
+                      setDevSaveToPhoneState(next);
+                      showToast(next ? "已开启：资源只保存到手机" : "已关闭：恢复安装到设备", "info");
+                    }} />
                   <SettingsRow external icon={<ShieldCheck size={20} />} title="隐私政策"
                     detail="数据怎么处理" onClick={e => openLink(e, `${LEGAL_BASE}/privacy`)} />
                   <SettingsRow external icon={<Scroll size={20} />} title="用户协议"
