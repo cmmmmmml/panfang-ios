@@ -1,0 +1,97 @@
+diff --git a/src/device/xiaomi/components/install.rs b/src/device/xiaomi/components/install.rs
+index a686f06..ce5b16e 100644
+--- a/src/device/xiaomi/components/install.rs
++++ b/src/device/xiaomi/components/install.rs
+@@ -194,7 +194,23 @@ impl InstallSystem {
+         watchface_id: Option<&str>,
+     ) -> Result<InstallFuture> {
+         self.send_install_request_checked(
+-            r#type, file_data, package_name, progress_cb, watchface_id, || Ok(()),
++            r#type, file_data, package_name, None, progress_cb, watchface_id, || Ok(()),
++        )
++    }
++
++    /// 快应用安装：把安装包 manifest.json 里的真实 versionCode 带进 PrepareInstallApp 请求。
++    /// 部分新固件会核对请求版本与包内清单版本，不一致时收完数据后直接回 InstallFailed。
++    pub fn send_install_request_with_progress_and_version(
++        &mut self,
++        r#type: MassDataType,
++        file_data: Vec<u8>,
++        package_name: Option<&str>,
++        version_code: Option<u32>,
++        progress_cb: Arc<dyn Fn(SendMassCallbackData) + Send + Sync>,
++        watchface_id: Option<&str>,
++    ) -> Result<InstallFuture> {
++        self.send_install_request_checked(
++            r#type, file_data, package_name, version_code, progress_cb, watchface_id, || Ok(()),
+         )
+     }
+ 
+@@ -203,6 +219,7 @@ impl InstallSystem {
+         r#type: MassDataType,
+         file_data: Vec<u8>,
+         package_name: Option<&str>,
++        version_code: Option<u32>,
+         progress_cb: Arc<dyn Fn(SendMassCallbackData) + Send + Sync>,
+         watchface_id: Option<&str>,
+         check: impl FnOnce() -> std::result::Result<(), String> + Send + 'static,
+@@ -230,6 +247,7 @@ impl InstallSystem {
+             file_data,
+             None,
+             package_name,
++            version_code,
+             progress_cb,
+             watchface_id,
+             check,
+@@ -246,6 +264,7 @@ impl InstallSystem {
+             Vec::new(),
+             Some(source),
+             Some("a.b.c"),
++            None,
+             progress,
+             None,
+             || Ok(()),
+@@ -258,6 +277,7 @@ impl InstallSystem {
+         file_data: Vec<u8>,
+         source: Option<MassSource>,
+         package_name: Option<&str>,
++        version_code: Option<u32>,
+         progress_cb: Arc<dyn Fn(SendMassCallbackData) + Send + Sync>,
+         watchface_id: Option<&str>,
+         check: impl FnOnce() -> std::result::Result<(), String> + Send + 'static,
+@@ -320,9 +340,14 @@ impl InstallSystem {
+                 MassDataType::ThirdPartyApp => {
+                     let pkg =
+                         package_name.context("package_name is required for third-party app")?;
++                    let version = version_code.unwrap_or(114514);
++                    log::info!(
++                        "[Install] third-party app {pkg} version_code={version} bytes={}",
++                        source.as_ref().map_or(file_data.len(), |s| s.len)
++                    );
+                     build_thirdparty_app_install_request(
+                         pkg,
+-                        114514,
++                        version,
+                         source.as_ref().map_or(file_data.len(), |s| s.len),
+                     )
+                 }
+@@ -1175,6 +1200,7 @@ mod tests {
+                     MassDataType::Firmare,
+                     vec![42; 64 * 1024],
+                     None,
++                    None,
+                     Arc::new(|_| {}),
+                     None,
+                     move || {
+diff --git a/src/rpc/transfer.rs b/src/rpc/transfer.rs
+index 6b2c434..74894a9 100644
+--- a/src/rpc/transfer.rs
++++ b/src/rpc/transfer.rs
+@@ -63,6 +63,7 @@ async fn install_xiaomi_with_check(
+             res_type,
+             data,
+             package_name.as_deref(),
++            None,
+             Arc::new(move |pg: SendMassCallbackData| emit(&progress, pg)),
+             watchface_id.as_deref(),
+             check,
