@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(not(target_os = "ios"))]
 use corelib::device::xiaomi::UploadSession;
 use md5::{Digest, Md5};
 use pb::xiaomi::protocol::{self, songlist::request::Cmd};
@@ -312,6 +313,7 @@ fn stage_mp3(
     Ok((size as u32, hash.finalize().to_vec()))
 }
 
+#[cfg(not(target_os = "ios"))]
 fn prepare_upload(
     app: AppHandle,
     uri: String,
@@ -380,6 +382,7 @@ fn prepare_upload(
     ))
 }
 
+#[cfg(not(target_os = "ios"))]
 async fn upload(
     app: AppHandle,
     target: DeviceTarget,
@@ -402,6 +405,18 @@ async fn upload(
     }
 }
 
+#[cfg(target_os = "ios")]
+async fn upload(
+    _app: AppHandle,
+    _target: DeviceTarget,
+    _uri: String,
+    _name: String,
+    _task: &Task,
+) -> Result<Value> {
+    Err(error("unsupported", "iOS 版暂不支持向手表传输歌曲"))
+}
+
+#[cfg(not(target_os = "ios"))]
 async fn upload_bound(
     app: AppHandle,
     target: DeviceTarget,
