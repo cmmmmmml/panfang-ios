@@ -2921,7 +2921,7 @@ async fn paid_install_inner(
         {
             return Err(batch::CHANGED.into());
         }
-        if m["resource_kind"].as_str().is_some_and(|kind| matches!(kind, "canopus_module" | "resource_pack") || (kind == "quickapp") != is_app) {
+        if !save_only && m["resource_kind"].as_str().is_some_and(|kind| matches!(kind, "canopus_module" | "resource_pack") || (kind == "quickapp") != is_app) {
             return Err("资源类型已变化，请刷新已购列表后再安装".into());
         }
         let expected_package = m["package_name"].as_str().map(str::to_owned);
@@ -2940,6 +2940,7 @@ async fn paid_install_inner(
             return Err(missing("该版本没有文件"));
         }
         if is_app
+            && !save_only
             && (files.len() != 1
                 || !files[0]["file_name"]
                     .as_str()
