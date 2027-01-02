@@ -84,10 +84,10 @@ jobs:
           rm -rf Payload Panfang.ipa
           mkdir -p Payload
           cp -R "$APP" Payload/Panfang.app
-          zip -qry Panfang-0.6.8-devsave-unsigned.ipa Payload
-          ls -lh Panfang-0.6.8-devsave-unsigned.ipa
+          zip -qry Panfang-0.6.9-devsave-unsigned.ipa Payload
+          ls -lh Panfang-0.6.9-devsave-unsigned.ipa
 
       - uses: actions/upload-artifact@v4
         with:
           name: Panfang-ipa
-          path: Panfang-0.6.8-devsave-unsigned.ipa
+          path: Panfang-0.6.9-devsave-unsigned.ipa
