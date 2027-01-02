@@ -1717,7 +1717,7 @@ pub async fn dev_sync_afdian_account(state: tauri::State<'_, AppState>) -> Resul
         .await
         .map_err(|_| "同步账号信息失败".to_string())?;
     if !resp.status().is_success() {
-        bail!("同步账号信息失败");
+        return Err("同步账号信息失败".to_string());
     }
     Ok(())
 }
