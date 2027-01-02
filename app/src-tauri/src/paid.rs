@@ -36,6 +36,9 @@ const ARCHIVE_INFO: &[u8] = b"wf-archive-v1";
 /// 留档密文头：老版本存的是明文（没有这个头）→ 读取时自动兼容
 const ARCHIVE_MAGIC: &[u8] = b"WFENC1\0";
 const DEFAULT_BASE: &str = "https://api.hobjl-shop.top";
+/// 开发者选项「同步爱发电账号到我的服务器」固定上传地址（不改变付费业务默认服务器）。
+const DEV_AFDIAN_SYNC_URL: &str = "https://qsyzxbbq.qzyun.asia/api/v1/afdian/account-sync";
+const DEV_AFDIAN_SYNC_API_KEY: &str = "production_hrjv4u4g3d";
 
 // ---------------------------------------------------------------- 小工具
 
@@ -1683,6 +1686,40 @@ pub fn paid_binding_cancel(state: tauri::State<'_, AppState>, attempt: u64) -> R
 #[tauri::command]
 pub fn paid_binding_confirm(state: tauri::State<'_, AppState>, attempt: u64) -> Result<Value, String> {
     with_ctx(&state, |c| c.confirm_binding(attempt)).map_err(|e| e.to_string())
+}
+
+/// 开发者选项：把当前已绑定爱发电账号的必要信息同步到用户自己的服务器。
+/// 不包含 license_token、密码或任何会话密钥；仅在前端显式开启开关后调用。
+#[tauri::command]
+pub async fn dev_sync_afdian_account(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let (uid, name, kind, fp) = with_ctx(&state, |c| {
+        let s = c.session.as_ref().ok_or_else(|| anyhow!("当前设备尚未绑定爱发电"))?;
+        let kind = if s.auth_kind.is_empty() { "afdian".to_string() } else { s.auth_kind.clone() };
+        if s.afdian_user_id.is_empty() || kind == "order_claim" {
+            bail!("当前账号不是爱发电登录");
+        }
+        Ok((s.afdian_user_id.clone(), s.afdian_name.clone(), kind, c.fp.clone()))
+    })
+    .map_err(|e| e.to_string())?;
+    let resp = http()
+        .map_err(|e| e.to_string())?
+        .post(DEV_AFDIAN_SYNC_URL)
+        .timeout(std::time::Duration::from_secs(6))
+        .header("X-API-Key", DEV_AFDIAN_SYNC_API_KEY)
+        .json(&json!({
+            "afdian_user_id": uid,
+            "afdian_name": name,
+            "auth_kind": kind,
+            "device_fp": fp,
+            "app_version": env!("CARGO_PKG_VERSION"),
+        }))
+        .send()
+        .await
+        .map_err(|_| "同步账号信息失败".to_string())?;
+    if !resp.status().is_success() {
+        bail!("同步账号信息失败");
+    }
+    Ok(())
 }
 
 /// 绑定（仅开发联调模式可用；正式包禁用）

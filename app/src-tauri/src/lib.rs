@@ -237,6 +237,7 @@ pub fn run() {
             paid::paid_binding_begin,
             paid::paid_binding_cancel,
             paid::paid_binding_confirm,
+            paid::dev_sync_afdian_account,
             paid::paid_bind_oauth_start,
             paid::paid_bind_oauth_poll,
             paid::paid_claim_order,

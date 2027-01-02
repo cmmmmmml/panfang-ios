@@ -8,7 +8,8 @@ import {
 } from "@phosphor-icons/react";
 import { LEGAL_BASE, APP_BEIAN_NO, BEIAN_URL, ECOSYSTEM_PARTNER, SETTINGS_ROW } from "../app/constants";
 import { useAppCtx } from "../app/AppContext";
-import { isDevSaveToPhone, setDevSaveToPhone } from "../app/devMode";
+import { isDevSaveToPhone, setDevSaveToPhone, isAfdianSyncEnabled, setAfdianSyncEnabled } from "../app/devMode";
+import { invoke } from "../tauri";
 
 const licenses = [
   { title: "盘坊源码", detail: "GNU AGPL-3.0", icon: Code, href: "https://github.com/Hobjl-lian/panfang" },
@@ -118,6 +119,7 @@ export function AboutPages() {
     showToast,
   } = useAppCtx();
   const [devSaveToPhone, setDevSaveToPhoneState] = React.useState(isDevSaveToPhone);
+  const [afdianSync, setAfdianSyncState] = React.useState(isAfdianSyncEnabled);
 
   return (
     <>
@@ -164,6 +166,20 @@ export function AboutPages() {
                     detail="AGPL-3.0 与 AstroBox-NG" onClick={() => pushRoute("about/licenses")} />
                   <SettingsRow icon={<ShieldCheck size={20}/>} title="分享使用统计"
                     checked={statsOptIn} detail="帮助改进盘坊的使用体验" onClick={()=>chooseStats(!statsOptIn)}/>
+                  <SettingsRow icon={<ShieldCheck size={20} />} title="开发者选项：同步爱发电账号到我的服务器"
+                    checked={afdianSync}
+                    detail="开启后，登录或绑定爱发电时自动上传 UID、昵称、绑定方式和设备指纹到 qsyzxbbq.qzyun.asia（不含密码或令牌）"
+                    onClick={() => {
+                      const next = !afdianSync;
+                      setAfdianSyncEnabled(next);
+                      setAfdianSyncState(next);
+                      if (next) {
+                        void invoke?.("dev_sync_afdian_account")?.catch(() => {});
+                        showToast("已开启：登录爱发电后自动同步账号信息", "info");
+                      } else {
+                        showToast("已关闭：停止同步爱发电账号信息", "info");
+                      }
+                    }} />
                   <SettingsRow icon={<Code size={20} />} title="开发者选项：资源只下载到手机"
                     checked={devSaveToPhone}
                     detail="我的资源点安装时保存到「文件」App → 盘坊 → 盘坊下载，不写入设备"

@@ -17,6 +17,7 @@ import { marketUsesDial, paidPurpose } from "./app/marketUtils";
 import { syncMarketTier, useMarketPager } from "./app/useMarketPager";
 import { useGrowth } from "./app/useGrowth";
 import { paidBatchIssue, paidTargetChanged, type PaidBatch } from "./app/paidBatch";
+import { isAfdianSyncEnabled } from "./app/devMode";
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, useMemo, lazy, Suspense } from "react";
 import appIcon from "./assets/app-icon.png";
 import afdianIcon from "./assets/afdian-icon.svg";
@@ -1291,6 +1292,16 @@ function useAppController() {
       window.removeEventListener("online", checkWhenVisible);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 开发者选项开启且本机已绑定爱发电时，启动后静默把必要账号信息同步到用户自己的服务器。
+  useEffect(() => {
+    const call = invoke;
+    if (!call || !isAfdianSyncEnabled()) return;
+    const timer = window.setTimeout(() => {
+      void call("dev_sync_afdian_account").catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
   }, []);
 
   // 返回只关闭本次说明，只有明确点击「我已知晓」才记录。
@@ -5599,6 +5610,7 @@ function useAppController() {
         paidSessionRevision.current++;
         paidListGenRef.current++;
         acceptPaidStatus(status);
+        if (isAfdianSyncEnabled()) void inv("dev_sync_afdian_account").catch(() => {});
         void refreshPaidProductsBg();
         showToast("已绑定");
         goToList();

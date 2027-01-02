@@ -16,3 +16,22 @@ export function setDevSaveToPhone(on: boolean) {
     // 隐私模式等场景下忽略存储失败
   }
 }
+
+const AFDIAN_SYNC_KEY = "panfang.syncAfdianAccount";
+
+/** 开发者选项：默认关闭。开启后，登录/绑定爱发电时仅把 UID、昵称等必要账号信息同步到用户自己的服务器。 */
+export function isAfdianSyncEnabled() {
+  try {
+    return localStorage.getItem(AFDIAN_SYNC_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setAfdianSyncEnabled(on: boolean) {
+  try {
+    localStorage.setItem(AFDIAN_SYNC_KEY, on ? "1" : "0");
+  } catch {
+    // 隐私模式等场景下忽略存储失败
+  }
+}
